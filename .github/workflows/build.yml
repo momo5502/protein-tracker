@@ -63,7 +63,7 @@ jobs:
 
     - name: Upload APK
       if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-      uses: actions/upload-artifact@v6
+      uses: actions/upload-artifact@v7
       with:
         name: release-apk
         path: build/app/outputs/flutter-apk/app-release.apk
@@ -71,7 +71,7 @@ jobs:
 
     - name: Upload App Bundle
       if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-      uses: actions/upload-artifact@v6
+      uses: actions/upload-artifact@v7
       with:
         name: release-bundle
         path: build/app/outputs/bundle/release/app-release.aab
