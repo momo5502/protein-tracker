@@ -5,8 +5,10 @@ import 'generated/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 // Custom color scheme class
@@ -228,6 +230,15 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   bool _isBannerAdReady = false;
   bool _adsEnabled = true;
 
+  /// Whether the app is still starting. Only then may the App Open ad be
+  /// shown, over the loading screen, never over the app itself.
+  bool _starting = true;
+  Timer? _startingTimer;
+  bool _startupAdRequested = false;
+
+  /// How long the loading screen waits at most for the App Open ad.
+  static const _startupAdWait = Duration(milliseconds: 2500);
+
   @override
   void initState() {
     super.initState();
@@ -241,12 +252,14 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         curve: Curves.easeOutCubic,
       ),
     );
+    _startingTimer = Timer(_startupAdWait, _finishStarting);
     _loadData();
     _loadAdPreference();
   }
 
   @override
   void dispose() {
+    _startingTimer?.cancel();
     _bannerAd?.dispose();
     _progressAnimationController.dispose();
     super.dispose();
@@ -254,12 +267,76 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   Future<void> _loadAdPreference() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) {
+      return;
+    }
     setState(() {
       _adsEnabled = prefs.getBool('ads_enabled') ?? true;
     });
     if (_adsEnabled) {
+      _loadStartupAd();
       _loadBannerAd();
+    } else {
+      _finishStarting();
     }
+  }
+
+  /// Leaves the loading screen for the app, once.
+  void _finishStarting() {
+    if (!_starting) {
+      return;
+    }
+    _starting = false;
+    _startingTimer?.cancel();
+    if (!mounted) {
+      return;
+    }
+    setState(() {});
+    _progressAnimationController.forward(from: 0);
+  }
+
+  /// Loads an App Open ad once per launch. It is shown only if it arrives
+  /// while the loading screen is still up; otherwise the app opens without
+  /// it. The loading screen stays behind the ad until the ad is closed.
+  void _loadStartupAd() {
+    if (_startupAdRequested) {
+      return;
+    }
+    _startupAdRequested = true;
+    AppOpenAd.load(
+      // Google's test unit outside of release builds.
+      adUnitId: kReleaseMode
+          ? 'ca-app-pub-6021244053292554/6989041527'
+          : 'ca-app-pub-3940256099942544/9257395921',
+      request: const AdRequest(),
+      adLoadCallback: AppOpenAdLoadCallback(
+        onAdLoaded: (ad) {
+          final resumed = WidgetsBinding.instance.lifecycleState ==
+              AppLifecycleState.resumed;
+          if (!_starting || !mounted || !_adsEnabled || !resumed) {
+            ad.dispose();
+            return;
+          }
+          _startingTimer?.cancel();
+          ad.fullScreenContentCallback = FullScreenContentCallback(
+            onAdDismissedFullScreenContent: (ad) {
+              ad.dispose();
+              _finishStarting();
+            },
+            onAdFailedToShowFullScreenContent: (ad, error) {
+              debugPrint('App open ad failed to show: $error');
+              ad.dispose();
+              _finishStarting();
+            },
+          );
+          ad.show();
+        },
+        onAdFailedToLoad: (error) {
+          debugPrint('App open ad failed to load: $error');
+          _finishStarting();
+        },
+      ),
+    );
   }
 
   Future<void> _setAdPreference(bool enabled) async {
@@ -607,6 +684,30 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final colorScheme = Theme.of(context).colorScheme;
+
+    if (_starting) {
+      return Scaffold(
+        backgroundColor: colorScheme.surface,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.fitness_center, size: 72, color: colorScheme.primary),
+              const SizedBox(height: 16),
+              Text(
+                l10n.appTitle,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 24),
+              const SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
